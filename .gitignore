@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.env
+.venv
+venv/
+ENV/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Abaqus specific files (Ignore large results and temp files)
+*.odb
+*.dat
+*.msg
+*.sta
+*.com
+*.sim
+*.prt
+*.log
+*.lck
+*.stt
+*.023
+*.mdl
+*.res
+*.abq
+*.pac
+*.sel
+*.sup
+*.ods
+*.ipm
+*.pes
+*.pmg
+*.psf
+*.sim
+*.cid
+
+# Keep INP files if they are examples, but typically you might want to ignore them if they are user specific.
+# Un-comment the next line if you want to ignore all INP files:
+# *.inp
