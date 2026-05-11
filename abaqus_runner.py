@@ -8,10 +8,15 @@ import sys
 import uuid
 
 class Job:
-    def __init__(self, job_id, name, out_dir):
+    def __init__(self, job_id, name, out_dir, abaqus_cmd, inp_file, cpus, memory, double_precision):
         self.job_id = job_id
         self.name = name
         self.out_dir = out_dir
+        self.abaqus_cmd = abaqus_cmd
+        self.inp_file = inp_file
+        self.cpus = cpus
+        self.memory = memory
+        self.double_precision = double_precision
         self.status = "Starting"
         self.process = None
         self.log_lines = []
@@ -85,7 +90,7 @@ class AbaqusRunnerApp:
         ttk.Button(btn_frame, text="终止选中任务", command=self.stop_selected_job, width=15).pack(side=tk.LEFT, padx=10)
 
         # 2. 顶部右侧：作业列表
-        list_frame = ttk.LabelFrame(top_frame, text="作业列表 (点击可查看详情)", padding=(5, 5))
+        list_frame = ttk.LabelFrame(top_frame, text="作业列表 (点击可查看详情，右键更多操作)", padding=(5, 5))
         list_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5, 0))
 
         columns = ("id", "name", "status", "dir")
@@ -97,7 +102,7 @@ class AbaqusRunnerApp:
         
         self.tree.column("id", width=60, anchor=tk.CENTER)
         self.tree.column("name", width=120)
-        self.tree.column("status", width=100, anchor=tk.CENTER)
+        self.tree.column("status", width=150, anchor=tk.CENTER)
         self.tree.column("dir", width=250)
 
         tree_scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.tree.yview)
@@ -105,7 +110,15 @@ class AbaqusRunnerApp:
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
+        # 绑定事件
         self.tree.bind("<<TreeviewSelect>>", self.on_job_select)
+        
+        # 增加右键菜单
+        self.context_menu = tk.Menu(self.tree, tearoff=0)
+        self.context_menu.add_command(label="重新提交 (Resubmit)", command=self.resubmit_job)
+        self.context_menu.add_separator()
+        self.context_menu.add_command(label="删除记录 (Delete)", command=self.delete_job)
+        self.tree.bind("<Button-3>", self.show_context_menu)
 
         # ==================== 底部区域 ====================
         bottom_frame = ttk.Frame(paned)
@@ -193,6 +206,65 @@ class AbaqusRunnerApp:
     def on_tab_change(self, event):
         self.refresh_current_tab_file()
 
+    def show_context_menu(self, event):
+        item = self.tree.identify_row(event.y)
+        if item:
+            self.tree.selection_set(item)
+            self.on_job_select(None)
+            self.context_menu.post(event.x_root, event.y_root)
+
+    # --- 右键菜单功能 ---
+    def resubmit_job(self):
+        selected = self.tree.selection()
+        if not selected:
+            return
+        item_id = selected[0]
+        job_id = self.tree.item(item_id, "values")[0]
+        job = self.jobs.get(job_id)
+        
+        if job and job.status == "Running":
+            messagebox.showwarning("提示", "该作业正在运行中，请先终止后再重新提交！")
+            return
+            
+        # 清空旧日志并更新UI
+        job.log_lines = []
+        if self.current_selected_job_id == job_id:
+            self._update_text_widget(self.text_log, "")
+            
+        self.update_job_status(job_id, item_id, "Starting")
+        
+        threading.Thread(
+            target=self._run_abaqus_thread, 
+            args=(job_id, item_id, job.abaqus_cmd, job.inp_file, job.out_dir, job.cpus, job.memory, job.double_precision), 
+            daemon=True
+        ).start()
+
+    def delete_job(self):
+        selected = self.tree.selection()
+        if not selected:
+            return
+        item_id = selected[0]
+        job_id = self.tree.item(item_id, "values")[0]
+        job = self.jobs.get(job_id)
+        
+        if job and job.status == "Running":
+            messagebox.showwarning("提示", "该作业正在运行中，请先终止后再删除！")
+            return
+            
+        # 删除UI节点
+        self.tree.delete(item_id)
+        # 删除数据
+        if job_id in self.jobs:
+            del self.jobs[job_id]
+            
+        # 清空视图
+        if self.current_selected_job_id == job_id:
+            self.current_selected_job_id = None
+            self._update_text_widget(self.text_log, "")
+            self._update_text_widget(self.text_sta, "")
+            self._update_text_widget(self.text_msg, "")
+            self._update_text_widget(self.text_dat, "")
+
     # --- 核心业务逻辑 ---
     def submit_job(self):
         abaqus_cmd = self.abaqus_cmd_var.get().strip()
@@ -214,13 +286,14 @@ class AbaqusRunnerApp:
         # 在UI列表中插入
         item_id = self.tree.insert("", tk.END, values=(job_id, job_name, "Starting", out_dir))
         
-        job = Job(job_id, job_name, out_dir)
+        double_precision = self.double_precision_var.get()
+        job = Job(job_id, job_name, out_dir, abaqus_cmd, inp_file, cpus, memory, double_precision)
         self.jobs[job_id] = job
         
         # 启动线程
         threading.Thread(
             target=self._run_abaqus_thread, 
-            args=(job_id, item_id, abaqus_cmd, inp_file, out_dir, cpus, memory), 
+            args=(job_id, item_id, abaqus_cmd, inp_file, out_dir, cpus, memory, double_precision), 
             daemon=True
         ).start()
 
@@ -242,7 +315,7 @@ class AbaqusRunnerApp:
         else:
             messagebox.showinfo("提示", "该作业当前未在运行。")
 
-    def _run_abaqus_thread(self, job_id, item_id, abaqus_cmd, inp_file, out_dir, cpus, memory):
+    def _run_abaqus_thread(self, job_id, item_id, abaqus_cmd, inp_file, out_dir, cpus, memory, double_precision):
         job = self.jobs[job_id]
         self.update_job_status(job_id, item_id, "Running")
         
@@ -258,7 +331,7 @@ class AbaqusRunnerApp:
 
         if memory:
             cmd.append(f"memory={memory}")
-        if self.double_precision_var.get():
+        if double_precision:
             cmd.append("double=both")
 
         cmd_str = " ".join(cmd)
@@ -266,6 +339,8 @@ class AbaqusRunnerApp:
         self.log_queue.put((job_id, f"--- 开始运行任务: {job.name} ---\n"))
         self.log_queue.put((job_id, f"工作目录: {out_dir}\n"))
         self.log_queue.put((job_id, f"执行命令: {cmd_str}\n\n"))
+
+        job_status = "Completed"
 
         try:
             env = os.environ.copy()
@@ -285,15 +360,25 @@ class AbaqusRunnerApp:
 
             for line in process.stdout:
                 self.log_queue.put((job_id, line))
+                line_upper = line.upper()
+                
+                # 智能识别 Abaqus 输出中的状态关键字
+                if "ABORTED" in line_upper:
+                    job_status = "Aborted (报错/不收敛)"
+                elif "EXITED WITH AN ERROR" in line_upper or "FATAL ERROR" in line_upper:
+                    job_status = "Error (执行出错)"
 
             process.wait()
 
-            if process.returncode == 0:
+            if process.returncode != 0 and job_status == "Completed":
+                job_status = f"Error (返回码异常: {process.returncode})"
+
+            if job_status == "Completed":
                 self.log_queue.put((job_id, f"\n--- 任务成功完成！ ---\n"))
-                self.update_job_status(job_id, item_id, "Completed")
             else:
-                self.log_queue.put((job_id, f"\n--- 任务结束，返回码: {process.returncode} ---\n"))
-                self.update_job_status(job_id, item_id, "Error/Stopped")
+                self.log_queue.put((job_id, f"\n--- 任务异常结束: {job_status} ---\n"))
+
+            self.update_job_status(job_id, item_id, job_status)
 
         except Exception as e:
             self.log_queue.put((job_id, f"\n执行过程中发生错误:\n{str(e)}\n"))
