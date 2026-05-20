@@ -489,15 +489,21 @@ class AbaqusRunnerApp:
     def _update_text_widget(self, widget, content, auto_scroll=False):
         widget.config(state=tk.NORMAL)
         
+        # 记录当前滚动条位置 (0.0 到 1.0 的元组)
+        current_yview = widget.yview()
+        
         at_bottom = False
-        if widget.yview()[1] == 1.0:
+        if current_yview[1] == 1.0:
             at_bottom = True
 
         widget.delete(1.0, tk.END)
         widget.insert(tk.END, content)
         
+        # 恢复滚动逻辑：如果在最底部，则滚动到最新；否则恢复到刚才浏览的位置
         if auto_scroll and at_bottom:
             widget.see(tk.END)
+        else:
+            widget.yview_moveto(current_yview[0])
             
         widget.config(state=tk.DISABLED)
 
